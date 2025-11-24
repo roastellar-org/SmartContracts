@@ -16,6 +16,7 @@ contract RewardNFT is ERC721, ERC721URIStorage, ERC2981, EIP712, AccessControl {
     error RewardSupplyExhausted();
     error MintRequestExpired();
     error InvalidMintSignature();
+    error MintRequestAlreadyProcessed(bytes32 requestId);
 
     bytes32 private constant MINT_REQUEST_TYPEHASH =
         keccak256("MintRequest(address recipient,bytes32 metadataHash,bytes32 requestId,uint256 deadline)");
@@ -23,6 +24,7 @@ contract RewardNFT is ERC721, ERC721URIStorage, ERC2981, EIP712, AccessControl {
     uint256 private _nextTokenId = 1;
     uint256 public immutable maxSupply;
     address public backendSigner;
+    mapping(bytes32 requestId => bool processed) private _processedRequests;
 
     event RewardMinted(address indexed recipient, uint256 indexed tokenId, string metadataURI);
     event BackendSignerUpdated(address indexed previousSigner, address indexed newSigner);
@@ -48,12 +50,15 @@ contract RewardNFT is ERC721, ERC721URIStorage, ERC2981, EIP712, AccessControl {
     ) external returns (uint256 tokenId) {
         if (_nextTokenId > maxSupply) revert RewardSupplyExhausted();
         if (block.timestamp > deadline) revert MintRequestExpired();
+        if (_processedRequests[requestId]) revert MintRequestAlreadyProcessed(requestId);
 
         bytes32 digest = _hashTypedDataV4(
             keccak256(abi.encode(MINT_REQUEST_TYPEHASH, recipient, keccak256(bytes(metadataURI)), requestId, deadline))
         );
         if (!SignatureChecker.isValidSignatureNow(backendSigner, digest, signature)) revert InvalidMintSignature();
 
+        // Mark before _safeMint so a receiver callback cannot replay the signed request.
+        _processedRequests[requestId] = true;
         tokenId = _nextTokenId++;
         _safeMint(recipient, tokenId);
         _setTokenURI(tokenId, metadataURI);
@@ -64,6 +69,10 @@ contract RewardNFT is ERC721, ERC721URIStorage, ERC2981, EIP712, AccessControl {
     function setBackendSigner(address newBackendSigner) external onlyRole(DEFAULT_ADMIN_ROLE) {
         emit BackendSignerUpdated(backendSigner, newBackendSigner);
         backendSigner = newBackendSigner;
+    }
+
+    function isMintRequestProcessed(bytes32 requestId) external view returns (bool) {
+        return _processedRequests[requestId];
     }
 
     function tokenURI(uint256 tokenId) public view override(ERC721, ERC721URIStorage) returns (string memory) {
