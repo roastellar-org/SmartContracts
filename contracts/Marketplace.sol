@@ -3,10 +3,12 @@ pragma solidity ^0.8.24;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 
 /// @title Marketplace
 /// @notice Non-custodial fixed-price listings for ArenaX NFT rewards.
-contract Marketplace is AccessControl {
+contract Marketplace is AccessControl, ReentrancyGuard {
     bytes32 public constant OPERATOR_ROLE = keccak256("OPERATOR_ROLE");
 
     error ZeroAddress();
@@ -15,6 +17,9 @@ contract Marketplace is AccessControl {
     error NotTokenOwner();
     error ListingNotFound(bytes32 listingId);
     error NotListingSeller();
+    error ListingExpired(bytes32 listingId);
+    error IncorrectPayment(uint256 expected, uint256 received);
+    error SellerNoLongerOwnsToken();
 
     struct Listing {
         address seller;
@@ -35,6 +40,7 @@ contract Marketplace is AccessControl {
         uint256 expiresAt
     );
     event ListingCancelled(bytes32 indexed listingId, address indexed seller);
+    event Purchased(bytes32 indexed listingId, address indexed buyer, address indexed seller, uint256 price);
 
     constructor(address admin) {
         if (admin == address(0)) revert ZeroAddress();
@@ -68,6 +74,21 @@ contract Marketplace is AccessControl {
 
         delete _listings[listingId];
         emit ListingCancelled(listingId, msg.sender);
+    }
+
+    function buy(bytes32 listingId) external payable nonReentrant {
+        Listing memory listing = _listings[listingId];
+        if (listing.seller == address(0)) revert ListingNotFound(listingId);
+        if (block.timestamp > listing.expiresAt) revert ListingExpired(listingId);
+        if (msg.value != listing.price) revert IncorrectPayment(listing.price, msg.value);
+        if (IERC721(listing.nft).ownerOf(listing.tokenId) != listing.seller) revert SellerNoLongerOwnsToken();
+
+        // Clear the listing before either the NFT receiver hook or the payout can make an external call.
+        delete _listings[listingId];
+        IERC721(listing.nft).safeTransferFrom(listing.seller, msg.sender, listing.tokenId);
+        Address.sendValue(payable(listing.seller), msg.value);
+
+        emit Purchased(listingId, msg.sender, listing.seller, msg.value);
     }
 
     function getListing(bytes32 listingId) external view returns (Listing memory) {
