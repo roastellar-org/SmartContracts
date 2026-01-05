@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {IERC2981} from "@openzeppelin/contracts/interfaces/IERC2981.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 
@@ -20,6 +21,8 @@ contract Marketplace is AccessControl, ReentrancyGuard {
     error ListingExpired(bytes32 listingId);
     error IncorrectPayment(uint256 expected, uint256 received);
     error SellerNoLongerOwnsToken();
+    error FeeTooHigh(uint96 feeBps);
+    error RoyaltyExceedsSalePrice();
 
     struct Listing {
         address seller;
@@ -31,6 +34,11 @@ contract Marketplace is AccessControl, ReentrancyGuard {
 
     mapping(bytes32 listingId => Listing listing) private _listings;
 
+    uint96 public platformFeeBps;
+    address public feeRecipient;
+    uint96 private constant MAX_PLATFORM_FEE_BPS = 1_000;
+    uint256 private constant BPS_DENOMINATOR = 10_000;
+
     event Listed(
         bytes32 indexed listingId,
         address indexed nft,
@@ -40,13 +48,22 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         uint256 expiresAt
     );
     event ListingCancelled(bytes32 indexed listingId, address indexed seller);
-    event Purchased(bytes32 indexed listingId, address indexed buyer, address indexed seller, uint256 price);
+    event Purchased(
+        bytes32 indexed listingId,
+        address indexed buyer,
+        address indexed seller,
+        uint256 price,
+        uint256 royaltyAmount,
+        uint256 platformFee
+    );
+    event PlatformFeeUpdated(address indexed recipient, uint96 feeBps);
 
-    constructor(address admin) {
-        if (admin == address(0)) revert ZeroAddress();
+    constructor(address admin, address feeRecipient_, uint96 platformFeeBps_) {
+        if (admin == address(0) || feeRecipient_ == address(0)) revert ZeroAddress();
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(OPERATOR_ROLE, admin);
+        _setPlatformFee(feeRecipient_, platformFeeBps_);
     }
 
     function list(address nft, uint256 tokenId, uint256 price, uint256 expiresAt) external returns (bytes32 listingId) {
@@ -86,9 +103,21 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         // Clear the listing before either the NFT receiver hook or the payout can make an external call.
         delete _listings[listingId];
         IERC721(listing.nft).safeTransferFrom(listing.seller, msg.sender, listing.tokenId);
-        Address.sendValue(payable(listing.seller), msg.value);
 
-        emit Purchased(listingId, msg.sender, listing.seller, msg.value);
+        (address royaltyReceiver, uint256 royaltyAmount) = _royaltyInfo(listing.nft, listing.tokenId, msg.value);
+        uint256 platformFee = (msg.value * platformFeeBps) / BPS_DENOMINATOR;
+        if (royaltyAmount + platformFee > msg.value) revert RoyaltyExceedsSalePrice();
+
+        if (royaltyAmount != 0) Address.sendValue(payable(royaltyReceiver), royaltyAmount);
+        if (platformFee != 0) Address.sendValue(payable(feeRecipient), platformFee);
+        Address.sendValue(payable(listing.seller), msg.value - royaltyAmount - platformFee);
+
+        emit Purchased(listingId, msg.sender, listing.seller, msg.value, royaltyAmount, platformFee);
+    }
+
+    function setPlatformFee(address newFeeRecipient, uint96 newPlatformFeeBps) external onlyRole(OPERATOR_ROLE) {
+        if (newFeeRecipient == address(0)) revert ZeroAddress();
+        _setPlatformFee(newFeeRecipient, newPlatformFeeBps);
     }
 
     function getListing(bytes32 listingId) external view returns (Listing memory) {
@@ -97,5 +126,25 @@ contract Marketplace is AccessControl, ReentrancyGuard {
 
     function listingIdFor(address nft, uint256 tokenId) public pure returns (bytes32) {
         return keccak256(abi.encode(nft, tokenId));
+    }
+
+    function _setPlatformFee(address recipient, uint96 feeBps) private {
+        if (feeBps > MAX_PLATFORM_FEE_BPS) revert FeeTooHigh(feeBps);
+
+        feeRecipient = recipient;
+        platformFeeBps = feeBps;
+        emit PlatformFeeUpdated(recipient, feeBps);
+    }
+
+    function _royaltyInfo(address nft, uint256 tokenId, uint256 salePrice)
+        private
+        view
+        returns (address receiver, uint256 amount)
+    {
+        try IERC2981(nft).royaltyInfo(tokenId, salePrice) returns (address royaltyReceiver, uint256 royaltyAmount) {
+            return (royaltyReceiver, royaltyAmount);
+        } catch {
+            return (address(0), 0);
+        }
     }
 }
