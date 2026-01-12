@@ -6,10 +6,11 @@ import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {IERC2981} from "@openzeppelin/contracts/interfaces/IERC2981.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 
 /// @title Marketplace
 /// @notice Non-custodial fixed-price listings for ArenaX NFT rewards.
-contract Marketplace is AccessControl, ReentrancyGuard {
+contract Marketplace is AccessControl, ReentrancyGuard, Pausable {
     bytes32 public constant OPERATOR_ROLE = keccak256("OPERATOR_ROLE");
 
     error ZeroAddress();
@@ -21,6 +22,7 @@ contract Marketplace is AccessControl, ReentrancyGuard {
     error ListingExpired(bytes32 listingId);
     error IncorrectPayment(uint256 expected, uint256 received);
     error SellerNoLongerOwnsToken();
+    error MarketplaceNotApproved();
     error FeeTooHigh(uint96 feeBps);
     error RoyaltyExceedsSalePrice();
 
@@ -66,11 +68,16 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         _setPlatformFee(feeRecipient_, platformFeeBps_);
     }
 
-    function list(address nft, uint256 tokenId, uint256 price, uint256 expiresAt) external returns (bytes32 listingId) {
+    function list(address nft, uint256 tokenId, uint256 price, uint256 expiresAt)
+        external
+        whenNotPaused
+        returns (bytes32 listingId)
+    {
         if (nft == address(0)) revert ZeroAddress();
         if (price == 0) revert PriceMustBePositive();
         if (expiresAt <= block.timestamp) revert ExpiryMustBeInFuture();
         if (IERC721(nft).ownerOf(tokenId) != msg.sender) revert NotTokenOwner();
+        if (!_isApprovedForMarketplace(IERC721(nft), msg.sender, tokenId)) revert MarketplaceNotApproved();
 
         listingId = listingIdFor(nft, tokenId);
         _listings[listingId] = Listing({
@@ -93,12 +100,13 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         emit ListingCancelled(listingId, msg.sender);
     }
 
-    function buy(bytes32 listingId) external payable nonReentrant {
+    function buy(bytes32 listingId) external payable nonReentrant whenNotPaused {
         Listing memory listing = _listings[listingId];
         if (listing.seller == address(0)) revert ListingNotFound(listingId);
         if (block.timestamp > listing.expiresAt) revert ListingExpired(listingId);
         if (msg.value != listing.price) revert IncorrectPayment(listing.price, msg.value);
         if (IERC721(listing.nft).ownerOf(listing.tokenId) != listing.seller) revert SellerNoLongerOwnsToken();
+        if (!_isApprovedForMarketplace(IERC721(listing.nft), listing.seller, listing.tokenId)) revert MarketplaceNotApproved();
 
         // Clear the listing before either the NFT receiver hook or the payout can make an external call.
         delete _listings[listingId];
@@ -118,6 +126,14 @@ contract Marketplace is AccessControl, ReentrancyGuard {
     function setPlatformFee(address newFeeRecipient, uint96 newPlatformFeeBps) external onlyRole(OPERATOR_ROLE) {
         if (newFeeRecipient == address(0)) revert ZeroAddress();
         _setPlatformFee(newFeeRecipient, newPlatformFeeBps);
+    }
+
+    function pause() external onlyRole(OPERATOR_ROLE) {
+        _pause();
+    }
+
+    function unpause() external onlyRole(OPERATOR_ROLE) {
+        _unpause();
     }
 
     function getListing(bytes32 listingId) external view returns (Listing memory) {
@@ -146,5 +162,9 @@ contract Marketplace is AccessControl, ReentrancyGuard {
         } catch {
             return (address(0), 0);
         }
+    }
+
+    function _isApprovedForMarketplace(IERC721 nft, address owner, uint256 tokenId) private view returns (bool) {
+        return nft.getApproved(tokenId) == address(this) || nft.isApprovedForAll(owner, address(this));
     }
 }
