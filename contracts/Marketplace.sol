@@ -29,9 +29,9 @@ contract Marketplace is AccessControl, ReentrancyGuard, Pausable {
     struct Listing {
         address seller;
         address nft;
+        uint96 price;
+        uint64 expiresAt;
         uint256 tokenId;
-        uint256 price;
-        uint256 expiresAt;
     }
 
     mapping(bytes32 listingId => Listing listing) private _listings;
@@ -68,7 +68,7 @@ contract Marketplace is AccessControl, ReentrancyGuard, Pausable {
         _setPlatformFee(feeRecipient_, platformFeeBps_);
     }
 
-    function list(address nft, uint256 tokenId, uint256 price, uint256 expiresAt)
+    function list(address nft, uint256 tokenId, uint96 price, uint64 expiresAt)
         external
         whenNotPaused
         returns (bytes32 listingId)
