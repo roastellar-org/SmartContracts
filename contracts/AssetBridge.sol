@@ -13,13 +13,18 @@ contract AssetBridge is AccessControl {
     error ZeroAddress();
     error DestinationChainDisabled(uint256 chainId);
     error DestinationMustDifferFromLocalChain();
+    error SourceMustDifferFromLocalChain();
 
     IRewardNFTBridge public immutable rewardNFT;
+    address public bridgeOperator;
     uint256 private _nextOutboundNonce = 1;
 
     mapping(uint256 chainId => bool enabled) public destinationChainEnabled;
+    mapping(uint256 chainId => bool enabled) public sourceChainEnabled;
 
     event DestinationChainUpdated(uint256 indexed chainId, bool enabled);
+    event SourceChainUpdated(uint256 indexed chainId, bool enabled);
+    event BridgeOperatorUpdated(address indexed previousOperator, address indexed newOperator);
     event BridgeOutRequested(
         bytes32 indexed transferId,
         uint256 indexed sourceChainId,
@@ -30,10 +35,11 @@ contract AssetBridge is AccessControl {
         uint256 nonce
     );
 
-    constructor(address admin, address rewardNFT_) {
-        if (admin == address(0) || rewardNFT_ == address(0)) revert ZeroAddress();
+    constructor(address admin, address rewardNFT_, address bridgeOperator_) {
+        if (admin == address(0) || rewardNFT_ == address(0) || bridgeOperator_ == address(0)) revert ZeroAddress();
 
         rewardNFT = IRewardNFTBridge(rewardNFT_);
+        bridgeOperator = bridgeOperator_;
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(BRIDGE_ADMIN_ROLE, admin);
     }
@@ -60,5 +66,19 @@ contract AssetBridge is AccessControl {
 
         destinationChainEnabled[chainId] = enabled;
         emit DestinationChainUpdated(chainId, enabled);
+    }
+
+    function setSourceChain(uint256 chainId, bool enabled) external onlyRole(BRIDGE_ADMIN_ROLE) {
+        if (chainId == block.chainid) revert SourceMustDifferFromLocalChain();
+
+        sourceChainEnabled[chainId] = enabled;
+        emit SourceChainUpdated(chainId, enabled);
+    }
+
+    function setBridgeOperator(address newBridgeOperator) external onlyRole(BRIDGE_ADMIN_ROLE) {
+        if (newBridgeOperator == address(0)) revert ZeroAddress();
+
+        emit BridgeOperatorUpdated(bridgeOperator, newBridgeOperator);
+        bridgeOperator = newBridgeOperator;
     }
 }
