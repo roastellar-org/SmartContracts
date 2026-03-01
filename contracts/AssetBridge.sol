@@ -23,6 +23,7 @@ contract AssetBridge is AccessControl, EIP712, ReentrancyGuard {
     error BridgeRequestExpired();
     error InvalidBridgeSignature();
     error BridgeTransferAlreadyProcessed(bytes32 transferId);
+    error EmptyTransferId();
 
     IRewardNFTBridge public immutable rewardNFT;
     address public bridgeOperator;
@@ -73,28 +74,26 @@ contract AssetBridge is AccessControl, EIP712, ReentrancyGuard {
     /// @notice Mints a token that an authorized operator has observed leaving a configured source chain.
     function completeBridgeIn(BridgeIn calldata bridgeIn, bytes calldata signature) external nonReentrant {
         if (bridgeIn.recipient == address(0)) revert ZeroAddress();
+        if (bridgeIn.transferId == bytes32(0)) revert EmptyTransferId();
         if (!sourceChainEnabled[bridgeIn.sourceChainId]) revert SourceChainDisabled(bridgeIn.sourceChainId);
         if (block.timestamp > bridgeIn.deadline) revert BridgeRequestExpired();
         if (_processedTransfers[bridgeIn.transferId]) revert BridgeTransferAlreadyProcessed(bridgeIn.transferId);
 
-        bytes32 digest = _hashTypedDataV4(
-            keccak256(
-                abi.encode(
-                    BRIDGE_IN_TYPEHASH,
-                    bridgeIn.transferId,
-                    bridgeIn.sourceChainId,
-                    bridgeIn.recipient,
-                    bridgeIn.tokenId,
-                    bridgeIn.deadline
-                )
-            )
-        );
+        bytes32 digest = _bridgeInDigest(bridgeIn);
         if (!SignatureChecker.isValidSignatureNow(bridgeOperator, digest, signature)) revert InvalidBridgeSignature();
 
         _processedTransfers[bridgeIn.transferId] = true;
         rewardNFT.bridgeMint(bridgeIn.recipient, bridgeIn.tokenId);
 
         emit BridgeInCompleted(bridgeIn.transferId, bridgeIn.sourceChainId, bridgeIn.tokenId, bridgeIn.recipient);
+    }
+
+    function isBridgeTransferProcessed(bytes32 transferId) external view returns (bool) {
+        return _processedTransfers[transferId];
+    }
+
+    function bridgeInDigest(BridgeIn calldata bridgeIn) external view returns (bytes32) {
+        return _bridgeInDigest(bridgeIn);
     }
 
     function requestBridgeOut(uint256 tokenId, uint256 destinationChainId, address recipient)
@@ -133,5 +132,20 @@ contract AssetBridge is AccessControl, EIP712, ReentrancyGuard {
 
         emit BridgeOperatorUpdated(bridgeOperator, newBridgeOperator);
         bridgeOperator = newBridgeOperator;
+    }
+
+    function _bridgeInDigest(BridgeIn calldata bridgeIn) private view returns (bytes32) {
+        return _hashTypedDataV4(
+            keccak256(
+                abi.encode(
+                    BRIDGE_IN_TYPEHASH,
+                    bridgeIn.transferId,
+                    bridgeIn.sourceChainId,
+                    bridgeIn.recipient,
+                    bridgeIn.tokenId,
+                    bridgeIn.deadline
+                )
+            )
+        );
     }
 }
