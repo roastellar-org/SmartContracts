@@ -6,10 +6,11 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 
 /// @title Treasury
 /// @notice Controlled native-asset treasury for ArenaX protocol revenue and operational releases.
-contract Treasury is AccessControl, ReentrancyGuard {
+contract Treasury is AccessControl, ReentrancyGuard, Pausable {
     using SafeERC20 for IERC20;
 
     bytes32 public constant TREASURER_ROLE = keccak256("TREASURER_ROLE");
@@ -51,6 +52,7 @@ contract Treasury is AccessControl, ReentrancyGuard {
         external
         onlyRole(TREASURER_ROLE)
         nonReentrant
+        whenNotPaused
     {
         if (releaseId == bytes32(0)) revert ZeroReleaseId();
         if (recipient == address(0)) revert ZeroAddress();
@@ -76,6 +78,7 @@ contract Treasury is AccessControl, ReentrancyGuard {
         external
         onlyRole(TREASURER_ROLE)
         nonReentrant
+        whenNotPaused
     {
         if (releaseId == bytes32(0)) revert ZeroReleaseId();
         if (address(token) == address(0) || recipient == address(0)) revert ZeroAddress();
@@ -93,5 +96,13 @@ contract Treasury is AccessControl, ReentrancyGuard {
 
     function isReleaseExecuted(bytes32 releaseId) external view returns (bool) {
         return _executedReleases[releaseId];
+    }
+
+    function pause() external onlyRole(GUARDIAN_ROLE) {
+        _pause();
+    }
+
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _unpause();
     }
 }
