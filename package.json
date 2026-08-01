@@ -19,7 +19,7 @@
     "@types/chai": "^4.3.16",
     "@types/mocha": "^10.0.6",
     "@types/node": "^20.14.10",
-    "dotenv": "^16.4.5",
+    "dotenv": "^17.4.2",
     "hardhat": "^2.22.9",
     "hardhat-deploy": "^0.12.4",
     "prettier": "^3.3.3",
