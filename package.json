@@ -21,7 +21,7 @@
     "@types/node": "^20.14.10",
     "dotenv": "^16.4.5",
     "hardhat": "^2.22.9",
-    "hardhat-deploy": "^0.12.4",
+    "hardhat-deploy": "^2.0.10",
     "prettier": "^3.3.3",
     "prettier-plugin-solidity": "^1.4.1",
     "solidity-coverage": "^0.8.12",
