@@ -12,6 +12,7 @@ import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/Signa
 /// @dev Token metadata is served from a mutable collection base URI to avoid a per-token URI storage write.
 contract RewardNFT is ERC721, ERC2981, EIP712, AccessControl {
     bytes32 public constant MINT_ADMIN_ROLE = keccak256("MINT_ADMIN_ROLE");
+    bytes32 public constant BRIDGE_ROLE = keccak256("BRIDGE_ROLE");
 
     bytes32 private constant MINT_REQUEST_TYPEHASH =
         keccak256("MintRequest(address recipient,bytes32 requestId,uint256 deadline)");
@@ -22,6 +23,8 @@ contract RewardNFT is ERC721, ERC2981, EIP712, AccessControl {
     error MintRequestExpired();
     error InvalidMintSignature();
     error MintRequestAlreadyProcessed(bytes32 requestId);
+    error TokenAlreadyExists(uint256 tokenId);
+    error TokenNotOwnedBy(uint256 tokenId, address expectedOwner);
 
     uint256 public immutable maxSupply;
     uint256 private _nextTokenId = 1;
@@ -34,6 +37,8 @@ contract RewardNFT is ERC721, ERC2981, EIP712, AccessControl {
     event RewardMinted(address indexed recipient, uint256 indexed tokenId, bytes32 indexed requestId);
     event BackendSignerUpdated(address indexed previousSigner, address indexed newSigner);
     event BaseURIUpdated(string previousURI, string newURI);
+    event BridgeRewardMinted(address indexed recipient, uint256 indexed tokenId);
+    event BridgeRewardBurned(address indexed owner, uint256 indexed tokenId);
 
     constructor(
         address admin,
@@ -106,17 +111,41 @@ contract RewardNFT is ERC721, ERC2981, EIP712, AccessControl {
         return _processedRequests[requestId];
     }
 
+    /// @notice Restores a token arriving from another ArenaX chain.
+    /// @dev Only an approved bridge may invoke this function after its own transfer proof verification.
+    function bridgeMint(address recipient, uint256 tokenId) external onlyRole(BRIDGE_ROLE) {
+        if (_ownerOf(tokenId) != address(0)) revert TokenAlreadyExists(tokenId);
+
+        _mintSpecific(recipient, tokenId);
+        emit BridgeRewardMinted(recipient, tokenId);
+    }
+
+    /// @notice Destroys a token leaving this chain, preserving its ID for destination-chain minting.
+    function bridgeBurn(address owner, uint256 tokenId) external onlyRole(BRIDGE_ROLE) {
+        if (_ownerOf(tokenId) != owner) revert TokenNotOwnedBy(tokenId, owner);
+
+        unchecked {
+            --_activeSupply;
+        }
+        _burn(tokenId);
+        emit BridgeRewardBurned(owner, tokenId);
+    }
+
     function _baseURI() internal view override returns (string memory) {
         return _collectionBaseURI;
     }
 
     function _mintNext(address recipient) private returns (uint256 tokenId) {
+        tokenId = _nextTokenId;
+        _mintSpecific(recipient, tokenId);
+    }
+
+    function _mintSpecific(address recipient, uint256 tokenId) private {
         if (recipient == address(0)) revert ZeroAddress();
         if (_activeSupply == maxSupply) revert RewardSupplyExhausted();
 
-        tokenId = _nextTokenId;
         unchecked {
-            _nextTokenId = tokenId + 1;
+            if (tokenId >= _nextTokenId) _nextTokenId = tokenId + 1;
             ++_activeSupply;
         }
         _safeMint(recipient, tokenId);
