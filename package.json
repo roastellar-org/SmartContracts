@@ -18,7 +18,7 @@
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
     "@types/chai": "^4.3.16",
     "@types/mocha": "^10.0.6",
-    "@types/node": "^20.14.10",
+    "@types/node": "^26.1.2",
     "dotenv": "^16.4.5",
     "hardhat": "^2.22.9",
     "hardhat-deploy": "^0.12.4",
